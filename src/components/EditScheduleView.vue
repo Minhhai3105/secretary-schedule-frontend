@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AuthError, refreshSession, type LoginResult } from '../services/auth'
 import {
@@ -80,6 +80,19 @@ const checkingConflicts = ref(false)
 const conflictCheckFailed = ref(false)
 let conflictCheckTimer: ReturnType<typeof setTimeout> | null = null
 let conflictRequestId = 0
+let isCancelledOrUnmounted = false
+
+function handleCancel() {
+  isCancelledOrUnmounted = true
+  conflictRequestId++
+  if (conflictCheckTimer) {
+    clearTimeout(conflictCheckTimer)
+    conflictCheckTimer = null
+  }
+  showConflictModal.value = false
+  checkingConflicts.value = false
+  emit('cancel')
+}
 
 function formatScheduleRange(item: Schedule): string {
   const start = `${vietnamDate(item.starts_at_utc)} ${vietnamTime(item.starts_at_utc)}`
@@ -87,7 +100,10 @@ function formatScheduleRange(item: Schedule): string {
   return `${start} → ${vietnamTime(item.ends_at_utc)}`
 }
 
-async function fetchConflicts(startsAt: string, endsAt: string | null): Promise<Schedule[]> {
+async function fetchConflicts(
+  startsAt: string,
+  endsAt: string | null,
+): Promise<{ conflicts: Schedule[]; stale: boolean }> {
   const requestId = ++conflictRequestId
   checkingConflicts.value = true
   conflictCheckFailed.value = false
@@ -105,7 +121,7 @@ async function fetchConflicts(startsAt: string, endsAt: string | null): Promise<
       if (!(cause instanceof ScheduleLoadError) || cause.code !== 'unauthorized') throw cause
       const renewed = await refreshSession()
       if (!renewed) {
-        emit('sessionExpired')
+        if (!isCancelledOrUnmounted) emit('sessionExpired')
         throw cause
       }
       emit('sessionUpdated', renewed)
@@ -117,17 +133,17 @@ async function fetchConflicts(startsAt: string, endsAt: string | null): Promise<
         props.schedule.id,
       )
     }
-    if (requestId !== conflictRequestId) {
-      return conflicts.value
+    if (isCancelledOrUnmounted || requestId !== conflictRequestId) {
+      return { conflicts: conflicts.value, stale: true }
     }
     conflicts.value = res.conflicts
-    return res.conflicts
+    return { conflicts: res.conflicts, stale: false }
   } catch (cause) {
-    if (requestId === conflictRequestId) {
+    if (!isCancelledOrUnmounted && requestId === conflictRequestId) {
       conflictCheckFailed.value = true
       throw cause
     }
-    return conflicts.value
+    return { conflicts: conflicts.value, stale: true }
   } finally {
     if (requestId === conflictRequestId) {
       checkingConflicts.value = false
@@ -170,6 +186,15 @@ onMounted(() => {
   }
 })
 
+onUnmounted(() => {
+  isCancelledOrUnmounted = true
+  conflictRequestId++
+  if (conflictCheckTimer) {
+    clearTimeout(conflictCheckTimer)
+    conflictCheckTimer = null
+  }
+})
+
 function vietnamLocalToUtc(day: string, time: string): string | null {
   const value = new Date(`${day}T${time}:00+07:00`)
   return Number.isNaN(value.getTime()) ? null : value.toISOString()
@@ -201,26 +226,28 @@ async function submit(forceProceed = false) {
         return
       }
 
-      let detectedConflicts: Schedule[]
+      let checkResult: { conflicts: Schedule[]; stale: boolean }
       try {
-        detectedConflicts = await fetchConflicts(checkStartsAt, checkEndsAt)
+        checkResult = await fetchConflicts(checkStartsAt, checkEndsAt)
       } catch {
         return
       }
+      if (isCancelledOrUnmounted) return
 
       const currentStartsAt = vietnamLocalToUtc(date.value, startTime.value)
       const currentEndsAt = endTime.value ? vietnamLocalToUtc(endDate.value || date.value, endTime.value) : null
-      if (currentStartsAt !== checkStartsAt || currentEndsAt !== checkEndsAt) {
+      if (checkResult.stale || currentStartsAt !== checkStartsAt || currentEndsAt !== checkEndsAt) {
         continue
       }
 
-      if (detectedConflicts.length > 0) {
+      if (checkResult.conflicts.length > 0) {
         showConflictModal.value = true
         return
       }
       break
     }
   }
+  if (isCancelledOrUnmounted) return
   showConflictModal.value = false
   const startsAt = vietnamLocalToUtc(date.value, startTime.value)
   const endsAt = endTime.value ? vietnamLocalToUtc(endDate.value || date.value, endTime.value) : null
@@ -319,7 +346,7 @@ function handleSubmit() {
     <div class="create-heading">
       <h1>{{ t('edit.title') }}</h1>
       <p>{{ t('edit.subtitle') }}</p>
-      <button class="btn btn-link px-0 create-back" type="button" :disabled="saving" @click="emit('cancel')">{{ t('edit.back') }}</button>
+      <button class="btn btn-link px-0 create-back" type="button" :disabled="saving" @click="handleCancel">{{ t('edit.back') }}</button>
     </div>
 
     <form class="create-form" novalidate @submit.prevent="handleSubmit">
@@ -395,7 +422,7 @@ function handleSubmit() {
         <p v-if="saving" class="alert alert-info" role="status">{{ t('edit.saving') }}</p>
         <div class="create-actions">
           <button class="btn btn-primary" type="submit" :disabled="saving || checkingConflicts">{{ saving ? t('edit.saving') : t('edit.save') }}</button>
-          <button class="btn btn-outline-secondary" type="button" @click="emit('cancel')">{{ t('create.cancel') }}</button>
+          <button class="btn btn-outline-secondary" type="button" @click="handleCancel">{{ t('create.cancel') }}</button>
         </div>
       </fieldset>
     </form>

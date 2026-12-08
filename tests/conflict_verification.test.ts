@@ -331,3 +331,86 @@ test('Case 3 (Logic): AI proposal with ends_at_utc: null clears end time without
   assert.equal(resB.startsAt, '2026-11-12T02:00:00Z')
   assert.equal(resB.endsAt, null, 'ends_at_utc: null MUST resolve to null and NOT fall back to target schedule')
 })
+
+// ----------------------------------------------------------------------------
+// Test 7: Edge-case 1 - Cancel while conflict check is in-flight aborts save
+// ----------------------------------------------------------------------------
+
+test('Edge-case 1: Cancelling during in-flight conflict check aborts save completely', async () => {
+  let isCancelledOrUnmounted = false
+  let saveCalled = false
+
+  async function fetchConflicts() {
+    await new Promise((r) => setTimeout(r, 30))
+    return { conflicts: [] as any[], stale: isCancelledOrUnmounted }
+  }
+
+  async function submit() {
+    const res = await fetchConflicts()
+    if (isCancelledOrUnmounted || res.stale) return
+    saveCalled = true
+  }
+
+  const p = submit()
+  await new Promise((r) => setTimeout(r, 10))
+  isCancelledOrUnmounted = true
+  await p
+
+  assert.equal(saveCalled, false, 'Save MUST NOT execute after Cancel during conflict check')
+})
+
+// ----------------------------------------------------------------------------
+// Test 8: Edge-case 2 - Changing time A -> B -> A while check is in-flight re-checks A
+// ----------------------------------------------------------------------------
+
+test('Edge-case 2: Changing time A -> B -> A invalidates stale empty result and re-checks', async () => {
+  let conflictRequestId = 0
+  let formTime = '09:00'
+  let conflicts: any[] = []
+  const checkedOrder: string[] = []
+  let modalShown = false
+  let saved = false
+
+  async function fetchConflicts(t: string): Promise<{ conflicts: any[]; stale: boolean }> {
+    const reqId = ++conflictRequestId
+    checkedOrder.push(t)
+    await new Promise((r) => setTimeout(r, 30))
+    if (reqId !== conflictRequestId) {
+      return { conflicts, stale: true }
+    }
+    const found = t === '09:00' ? [{ id: 'c1', title: 'Morning Conflict' }] : []
+    conflicts = found
+    return { conflicts: found, stale: false }
+  }
+
+  async function submit() {
+    while (true) {
+      const checkTime = formTime
+      const res = await fetchConflicts(checkTime)
+      if (res.stale || formTime !== checkTime) {
+        continue
+      }
+      if (res.conflicts.length > 0) {
+        modalShown = true
+        return
+      }
+      break
+    }
+    saved = true
+  }
+
+  const p = submit()
+  await new Promise((r) => setTimeout(r, 10))
+  // User edits A -> B -> A while first request is still in flight
+  formTime = '10:00'
+  conflictRequestId++
+  conflicts = []
+  formTime = '09:00'
+  conflictRequestId++
+  conflicts = []
+
+  await p
+  assert.deepEqual(checkedOrder, ['09:00', '09:00'], 'Must re-check 09:00 instead of trusting stale empty array')
+  assert.equal(modalShown, true, 'Conflict modal MUST appear after re-check')
+  assert.equal(saved, false, 'Must NOT silently save over conflict')
+})

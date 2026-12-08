@@ -99,6 +99,11 @@ async function loadHistory(firstPage = false) {
   try {
     const page = await authorized((token) => listChatMessages(token, cursor))
     const older = page.messages.slice().reverse().map(restoredMessage)
+    await Promise.all(
+      older
+        .filter((item) => item.proposal && item.proposalState === 'pending' && !isExpired(item.proposal))
+        .map((item) => hydrateProposalContext(item)),
+    )
     messages.value = firstPage ? older : [...older, ...messages.value]
     historyCursor.value = page.next_cursor
     historyLoaded.value = true
@@ -206,6 +211,58 @@ async function fetchProposalConflicts(
   }
 }
 
+function resolveProposalInterval(
+  proposal: ChatProposal,
+  targetSchedule: Schedule | null,
+): { startsAt: string | null; endsAt: string | null } {
+  const data = proposal.proposed_data
+  let startsAt: string | null = null
+  if (Object.hasOwn(data, 'starts_at_utc')) {
+    startsAt = typeof data.starts_at_utc === 'string' ? data.starts_at_utc : null
+  } else if (proposal.action === 'update' && targetSchedule?.starts_at_utc) {
+    startsAt = targetSchedule.starts_at_utc
+  }
+
+  let endsAt: string | null = null
+  if (Object.hasOwn(data, 'ends_at_utc')) {
+    endsAt = typeof data.ends_at_utc === 'string' ? data.ends_at_utc : null
+  } else if (proposal.action === 'update' && targetSchedule?.ends_at_utc) {
+    endsAt = targetSchedule.ends_at_utc
+  }
+
+  return { startsAt, endsAt }
+}
+
+async function hydrateProposalContext(
+  item: Message,
+  accessToken = props.session.access_token,
+  signal?: AbortSignal,
+): Promise<void> {
+  const proposal = item.proposal
+  if (!proposal) return
+  let targetSchedule: Schedule | null = item.targetSchedule ?? null
+  if (proposal.schedule_id && !targetSchedule) {
+    targetSchedule = await fetchTargetSchedule(proposal.schedule_id, accessToken)
+    if (signal?.aborted) return
+    item.targetSchedule = targetSchedule
+  }
+  if (proposal.action === 'create' || proposal.action === 'update') {
+    const { startsAt, endsAt } = resolveProposalInterval(proposal, targetSchedule)
+    if (startsAt) {
+      const conflicts = await fetchProposalConflicts(
+        startsAt,
+        endsAt,
+        proposal.action === 'update' ? proposal.schedule_id : null,
+        accessToken,
+      )
+      if (signal?.aborted) return
+      item.proposalConflicts = conflicts
+    } else {
+      item.proposalConflicts = []
+    }
+  }
+}
+
 async function authorized<T>(run: (accessToken: string) => Promise<T>): Promise<T> {
   try {
     return await run(props.session.access_token)
@@ -246,44 +303,29 @@ async function send() {
       }, signal)
     })
     if (signal.aborted) return
-    let targetSchedule: Schedule | null = null
-    let proposalConflicts: Schedule[] = []
-    if (response.proposal?.schedule_id) {
-      targetSchedule = await fetchTargetSchedule(response.proposal.schedule_id, activeToken)
+    const staged: Message = {
+      id: assistantId,
+      role: 'assistant',
+      content: response.answer,
+      schedules: response.schedules,
+      proposal: response.proposal,
+      proposalState: response.proposal ? 'pending' : undefined,
+    }
+    if (response.proposal) {
+      await hydrateProposalContext(staged, activeToken, signal)
       if (signal.aborted) return
     }
-    if (response.proposal && (response.proposal.action === 'create' || response.proposal.action === 'update')) {
-      const data = response.proposal.proposed_data
-      let startsAt: string | null = null
-      if (Object.hasOwn(data, 'starts_at_utc')) {
-        startsAt = typeof data.starts_at_utc === 'string' ? data.starts_at_utc : null
-      } else if (response.proposal.action === 'update' && targetSchedule?.starts_at_utc) {
-        startsAt = targetSchedule.starts_at_utc
-      }
-
-      let endsAt: string | null = null
-      if (Object.hasOwn(data, 'ends_at_utc')) {
-        endsAt = typeof data.ends_at_utc === 'string' ? data.ends_at_utc : null
-      } else if (response.proposal.action === 'update' && targetSchedule?.ends_at_utc) {
-        endsAt = targetSchedule.ends_at_utc
-      }
-
-      if (startsAt) {
-        proposalConflicts = await fetchProposalConflicts(
-          startsAt,
-          endsAt,
-          response.proposal.action === 'update' ? response.proposal.schedule_id : null,
-          activeToken,
-        )
-        if (signal.aborted) return
-      }
-    }
     const item = messages.value.find((entry) => entry.id === assistantId)
-    if (item) Object.assign(item, {
-      content: response.answer, schedules: response.schedules,
-      proposal: response.proposal, proposalState: response.proposal ? 'pending' : undefined,
-      proposalConflicts, targetSchedule,
-    })
+    if (item) {
+      Object.assign(item, {
+        content: staged.content,
+        schedules: staged.schedules,
+        proposal: staged.proposal,
+        proposalState: staged.proposalState,
+        proposalConflicts: staged.proposalConflicts ?? [],
+        targetSchedule: staged.targetSchedule ?? null,
+      })
+    }
     if (!isOpen.value) hasUnread.value = true
     draft.value = ''
     scrollToBottom()
