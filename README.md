@@ -4,12 +4,12 @@ Web client for the **Secretary Schedule Assistant** — a multi-user scheduling 
 
 ## Features
 
-- **Weekly Schedule Calendar:** Browse, create, inspect, edit, and delete schedules with optimistic concurrency (`version`) handling.
+- **Weekly Schedule Calendar & Conflict Detection:** Browse, create, inspect, edit, and delete schedules with optimistic concurrency (`version`) handling and real-time overlapping schedule warnings before saving.
 - **Schedule History:** Review past and archived schedule entries separately from the active weekly grid.
-- **AI Schedule Assistant (Streaming SSE):** Natural-language chat powered by Vercel AI SDK (`ai`, `@ai-sdk/openai-compatible`) consuming the backend's OpenAI-compatible `/v1/chat/completions` endpoint with structured JSON Schema output, runtime Zod validation, and explicit confirmation/cancellation before mutating schedules.
+- **AI Schedule Assistant (Streaming SSE):** Natural-language chat powered by Vercel AI SDK (`ai`, `@ai-sdk/openai-compatible`) consuming the backend's OpenAI-compatible `/v1/chat/completions` endpoint with structured JSON Schema output, runtime Zod validation, conflict checks, and explicit confirmation/cancellation before mutating schedules.
 - **Email Reminders & Delivery Audit:** Configure reminder lead times and inspect email delivery attempts and status history.
 - **Authentication & Session Lifecycle:** Registration, login, access JWT refresh via HTTP-only cookies, and email-based password reset flows.
-- **Bilingual UI (EN / VI):** Switch seamlessly between English and Vietnamese via `vue-i18n`.
+- **Light / Dark Theme & Bilingual UI (EN / VI):** Persistent Light/Dark theme switcher plus English and Vietnamese localization via `vue-i18n`.
 
 ## Tech Stack
 
@@ -19,6 +19,7 @@ Web client for the **Secretary Schedule Assistant** — a multi-user scheduling 
 | Styling | Bootstrap 5.3 + modular CSS (`src/styles/`) |
 | AI Streaming | Vercel AI SDK (`ai`, `@ai-sdk/openai-compatible`), Zod 4 |
 | Localization | `vue-i18n` (`src/i18n/en.json`, `src/i18n/vi.json`) |
+| Container & CI | Non-root Nginx (`Dockerfile`, `docker/nginx.conf`), GitHub Actions |
 | Testing | Node built-in test runner (`node --test --experimental-strip-types`) |
 
 ## Architecture Overview
@@ -35,20 +36,25 @@ flowchart LR
 
 ```text
 secretary-schedule-frontend/
+├── .github/workflows/ci.yml            # CI: npm test, build, compose & Docker image checks
+├── docker/nginx.conf                   # Non-root Nginx SPA routing & /healthz endpoint
 ├── docs/
 │   └── chat-sdk.md                     # AI SDK integration map and verification notes
 ├── scripts/
 │   └── verify-sse.mjs                  # Streaming SSE verification helper
 ├── src/
-│   ├── components/                     # Chat, schedule CRUD, history, reminders, email audit
+│   ├── components/                     # Chat, schedule CRUD, history, reminders, email audit, theme
 │   ├── contracts/
 │   │   └── chat-response-format.json   # Snapshot of backend COMPLETION_RESPONSE_FORMAT schema
 │   ├── i18n/                           # English & Vietnamese translation catalogs
 │   ├── services/                       # Auth, schedules, reminders, email audit, chat SDK client
 │   ├── styles/                         # Modular component and page stylesheets
-│   ├── utils/                          # Date, week grid, password, and related-person helpers
+│   ├── utils/                          # Date, week grid, password, theme, and related-person helpers
 │   └── views/                          # Login, Register, Forgot/Reset Password, Weekly Workspace
-└── tests/                              # Unit and contract tests for chat streaming & helpers
+├── tests/                              # Unit, conflict-warning, and chat contract tests
+├── Dockerfile
+├── compose.yaml
+└── vercel.json                         # SPA rewrite rules for Vercel deployment
 ```
 
 ## Quick Start
@@ -88,6 +94,28 @@ npm run build   # Type-check with vue-tsc and build production bundle
 npm test        # Run unit & chat contract tests
 npm run preview # Preview production build locally
 ```
+
+## Docker & CI
+
+Build and run the production bundle inside a non-root Nginx container (`127.0.0.1:5173` → container port `8080`, SPA fallback enabled, `/healthz` healthcheck):
+
+```sh
+docker compose config --quiet
+VITE_API_BASE_URL=http://localhost:8000 docker compose up --build -d --wait
+curl --fail http://127.0.0.1:5173/healthz
+```
+
+`VITE_API_BASE_URL` is baked into the static bundle at image build time; rebuild (`--build`) when changing the backend origin. To run the complete stack (PostgreSQL 18, FastAPI, reminder worker, and this frontend together), use `compose.fullstack.yaml` in the companion `secretary-schedule-backend` repository.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm test`, `npm run build`, Compose validation, and the Docker image build on every push and pull request targeting `main`.
+
+## Cloud Deployment (Vercel)
+
+1. Import this repository in **Vercel** (Framework Preset: **Vite**, Build Command: `npm run build`, Output Directory: `dist`).
+2. Add environment variable:
+   - `VITE_API_BASE_URL` = your live Render backend URL (e.g. `https://secretary-schedule-api.onrender.com`, without trailing slash).
+3. `vercel.json` handles SPA rewrites so routes like `/reset-password` resolve cleanly to `index.html`.
+4. Ensure the backend sets `CORS_ORIGINS` to your Vercel URL and `AUTH_COOKIE_SAMESITE=none` + `AUTH_COOKIE_SECURE=1` for cross-site refresh cookies over HTTPS.
 
 ## Schedule Assistant Chat Contract
 
