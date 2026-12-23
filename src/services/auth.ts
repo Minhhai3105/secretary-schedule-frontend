@@ -9,7 +9,7 @@ export interface LoginResult {
   user: AuthUser
 }
 
-export type AuthErrorCode = 'network' | 'invalidCredentials' | 'loginFailed' | 'restoreNetwork' | 'restoreFailed' | 'logoutNetwork' | 'logoutFailed' | 'emailExists' | 'registerFailed'
+export type AuthErrorCode = 'network' | 'invalidCredentials' | 'loginFailed' | 'restoreNetwork' | 'restoreFailed' | 'logoutNetwork' | 'logoutFailed' | 'emailExists' | 'registerFailed' | 'rateLimited'
 
 export class AuthError extends Error {
   readonly code: AuthErrorCode
@@ -40,6 +40,10 @@ export async function login(email: string, password: string): Promise<LoginResul
 
   if (response.status === 401) {
     throw new LoginError('invalidCredentials')
+  }
+
+  if (response.status === 429) {
+    throw new LoginError('rateLimited')
   }
 
   if (!response.ok) {
@@ -119,6 +123,10 @@ export async function register(payload: RegisterRequest): Promise<AuthUser> {
     throw new RegisterError('emailExists')
   }
 
+  if (response.status === 429) {
+    throw new RegisterError('rateLimited')
+  }
+
   if (!response.ok) {
     throw new RegisterError('registerFailed')
   }
@@ -126,7 +134,7 @@ export async function register(payload: RegisterRequest): Promise<AuthUser> {
   return (await response.json()) as AuthUser
 }
 
-type PasswordResetErrorCode = 'network' | 'unavailable' | 'invalidEmail' | 'invalidToken' | 'failed'
+type PasswordResetErrorCode = 'network' | 'unavailable' | 'invalidEmail' | 'invalidToken' | 'rateLimited' | 'failed'
 
 export class PasswordResetError extends Error {
   readonly code: PasswordResetErrorCode
@@ -149,6 +157,7 @@ export async function requestPasswordReset(email: string): Promise<void> {
     throw new PasswordResetError('network')
   }
 
+  if (response.status === 429) throw new PasswordResetError('rateLimited')
   if (response.status === 503) throw new PasswordResetError('unavailable')
   if (response.status === 422) throw new PasswordResetError('invalidEmail')
   if (response.status !== 202) throw new PasswordResetError('failed')
@@ -166,7 +175,83 @@ export async function resetPassword(token: string, password: string): Promise<vo
     throw new PasswordResetError('network')
   }
 
+  if (response.status === 429) throw new PasswordResetError('rateLimited')
   if (response.status === 400) throw new PasswordResetError('invalidToken')
   if (response.status === 422) throw new PasswordResetError('invalidToken')
   if (response.status !== 204) throw new PasswordResetError('failed')
+}
+
+export type ProfileErrorCode =
+  | 'network'
+  | 'unauthorized'
+  | 'validation'
+  | 'wrongPassword'
+  | 'samePassword'
+  | 'rateLimited'
+  | 'failed'
+
+export class ProfileError extends Error {
+  readonly code: ProfileErrorCode
+
+  constructor(code: ProfileErrorCode) {
+    super(code)
+    this.code = code
+  }
+}
+
+export async function updateProfile(accessToken: string, name: string): Promise<AuthUser> {
+  let response: Response
+  try {
+    response = await fetch(`${apiBaseUrl}/api/auth/me`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name }),
+    })
+  } catch {
+    throw new ProfileError('network')
+  }
+
+  if (response.status === 401) throw new ProfileError('unauthorized')
+  if (response.status === 422) throw new ProfileError('validation')
+  if (response.status === 429) throw new ProfileError('rateLimited')
+  if (!response.ok) throw new ProfileError('failed')
+  return (await response.json()) as AuthUser
+}
+
+export async function changePassword(
+  accessToken: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(`${apiBaseUrl}/api/auth/change-password`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    })
+  } catch {
+    throw new ProfileError('network')
+  }
+
+  if (response.status === 401) throw new ProfileError('unauthorized')
+  if (response.status === 400) throw new ProfileError('wrongPassword')
+  if (response.status === 422) {
+    const body = await response.json().catch(() => null) as { detail?: unknown } | null
+    if (body?.detail === 'New password must be different from current password') {
+      throw new ProfileError('samePassword')
+    }
+    throw new ProfileError('validation')
+  }
+  if (response.status === 429) throw new ProfileError('rateLimited')
+  if (response.status !== 204) throw new ProfileError('failed')
 }

@@ -6,8 +6,17 @@ import { vietnamDate, vietnamTime } from '../utils/week'
 import { isSelf } from '../utils/relatedPerson'
 import { formatVietnamDate } from '../utils/date'
 
-const props = defineProps<{ schedule: Schedule | null; loading: boolean; errorKey: string; cancelling: boolean; cancelErrorKey: string; backKey: string }>()
-const emit = defineEmits<{ back: []; retry: []; edit: []; cancelConfirmed: [] }>()
+const props = defineProps<{
+  schedule: Schedule | null
+  loading: boolean
+  errorKey: string
+  cancelling: boolean
+  cancelErrorKey: string
+  exporting?: boolean
+  exportErrorKey?: string
+  backKey: string
+}>()
+const emit = defineEmits<{ back: []; retry: []; edit: []; cancelConfirmed: []; exportIcs: [] }>()
 const { locale, t } = useI18n({ useScope: 'global' })
 const confirmingCancel = ref(false)
 
@@ -62,6 +71,7 @@ const meetingLink = computed(() => {
       {{ t(props.cancelErrorKey) }}
       <button class="btn btn-link btn-sm" type="button" @click="reloadDetail">{{ t('detail.reloadAfterCancel') }}</button>
     </div>
+    <p v-if="props.exportErrorKey" class="alert alert-warning" role="alert">{{ t(props.exportErrorKey) }}</p>
     <article class="detail-card">
       <div class="detail-card-header">
         <h2>{{ props.schedule.title }}</h2>
@@ -69,6 +79,10 @@ const meetingLink = computed(() => {
           <span class="detail-status" :class="`detail-status-${props.schedule.status}`">
             {{ t(`detail.${props.schedule.status}`) }}
           </span>
+          <button class="btn btn-outline-secondary btn-sm" type="button"
+            :disabled="props.cancelling || props.exporting" @click="emit('exportIcs')">
+            {{ t(props.exporting ? 'detail.exportingIcs' : 'detail.exportIcs') }}
+          </button>
           <button v-if="props.schedule.status === 'upcoming'" class="btn btn-outline-primary btn-sm"
             type="button" :disabled="props.cancelling" @click="emit('edit')">{{ t('detail.edit') }}</button>
           <button v-if="props.schedule.status === 'upcoming'" class="btn btn-outline-danger btn-sm"

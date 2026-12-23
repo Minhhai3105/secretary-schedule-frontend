@@ -30,7 +30,7 @@ export class ScheduleLoadError extends Error {
   }
 }
 
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? `http://${window.location.hostname}:8000`
+const apiBaseUrl = import.meta.env?.VITE_API_BASE_URL ?? (typeof window !== 'undefined' ? `http://${window.location.hostname}:8000` : 'http://localhost:8000')
 
 export async function listSchedules(
   accessToken: string,
@@ -293,4 +293,78 @@ export async function checkScheduleConflicts(
   } catch {
     throw new ScheduleLoadError('failed')
   }
+}
+
+export function parseContentDispositionFilename(header: string | null, fallback: string): string {
+  if (!header) return fallback
+  const match = /filename="?([^";\r\n]+)"?/i.exec(header)
+  const raw = match?.[1]?.trim()
+  if (!raw) return fallback
+  const sanitized = raw.replace(/[/\\]/g, '')
+  return sanitized || fallback
+}
+
+export async function exportScheduleIcs(
+  accessToken: string,
+  id: string,
+): Promise<{ blob: Blob; filename: string }> {
+  let response: Response
+  try {
+    response = await fetch(`${apiBaseUrl}/api/schedules/${encodeURIComponent(id)}/ics`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+  } catch {
+    throw new ScheduleLoadError('network')
+  }
+
+  if (response.status === 401) throw new ScheduleLoadError('unauthorized')
+  if (response.status === 404) throw new ScheduleLoadError('notFound')
+  if (!response.ok) throw new ScheduleLoadError('failed')
+
+  const blob = await response.blob()
+  const filename = parseContentDispositionFilename(
+    response.headers.get('Content-Disposition'),
+    'schedule.ics',
+  )
+  return { blob, filename }
+}
+
+export async function exportWeekIcs(
+  accessToken: string,
+  from: string,
+  to: string,
+  relatedPerson = '',
+): Promise<{ blob: Blob; filename: string }> {
+  const query = new URLSearchParams({ from, to })
+  if (relatedPerson) query.set('related_person', relatedPerson)
+
+  let response: Response
+  try {
+    response = await fetch(`${apiBaseUrl}/api/schedules/export.ics?${query}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+  } catch {
+    throw new ScheduleLoadError('network')
+  }
+
+  if (response.status === 401) throw new ScheduleLoadError('unauthorized')
+  if (!response.ok) throw new ScheduleLoadError('failed')
+
+  const blob = await response.blob()
+  const filename = parseContentDispositionFilename(
+    response.headers.get('Content-Disposition'),
+    `schedules-${from}-to-${to}.ics`,
+  )
+  return { blob, filename }
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

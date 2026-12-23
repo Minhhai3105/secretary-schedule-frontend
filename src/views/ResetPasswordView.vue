@@ -36,6 +36,8 @@ async function submit() {
       password.value = ''
       confirmPassword.value = ''
       errorKey.value = 'reset.invalidToken'
+    } else if (cause instanceof PasswordResetError && cause.code === 'rateLimited') {
+      errorKey.value = 'reset.rateLimited'
     } else if (cause instanceof PasswordResetError && cause.code === 'network') {
       errorKey.value = 'reset.networkError'
     } else {
