@@ -26,6 +26,8 @@ async function submit() {
   } catch (cause) {
     if (cause instanceof PasswordResetError && cause.code === 'unavailable') {
       errorKey.value = 'forgot.unavailable'
+    } else if (cause instanceof PasswordResetError && cause.code === 'rateLimited') {
+      errorKey.value = 'forgot.rateLimited'
     } else if (cause instanceof PasswordResetError && cause.code === 'invalidEmail') {
       errorKey.value = 'forgot.invalidEmail'
     } else if (cause instanceof PasswordResetError && cause.code === 'network') {

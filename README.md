@@ -4,11 +4,11 @@ Web client for the **Secretary Schedule Assistant** — a multi-user scheduling 
 
 ## Features
 
-- **Weekly Schedule Calendar & Conflict Detection:** Browse, create, inspect, edit, and delete schedules with optimistic concurrency (`version`) handling and real-time overlapping schedule warnings before saving.
-- **Schedule History:** Review past and archived schedule entries separately from the active weekly grid.
-- **AI Schedule Assistant (Streaming SSE):** Natural-language chat powered by Vercel AI SDK (`ai`, `@ai-sdk/openai-compatible`) consuming the backend's OpenAI-compatible `/v1/chat/completions` endpoint with structured JSON Schema output, runtime Zod validation, conflict checks, and explicit confirmation/cancellation before mutating schedules.
+- **Weekly Schedule Calendar, Conflict Detection & `.ics` Export:** Browse, create, inspect, edit, and cancel schedules with optimistic concurrency (`version`) handling, real-time overlapping schedule warnings before saving, and one-click RFC 5545 `.ics` export (single schedule or whole week) for Google Calendar / Apple Calendar.
+- **Schedule History:** Review past and cancelled schedule entries separately from the active weekly grid.
+- **AI Schedule Assistant (Streaming SSE):** Natural-language floating chat bubble powered by Vercel AI SDK (`ai`, `@ai-sdk/openai-compatible`) consuming the backend's OpenAI-compatible `/v1/chat/completions` endpoint (backed by the official Google Gemini API) with structured JSON Schema output, runtime Zod validation, conflict checks, and explicit confirmation/cancellation before mutating schedules.
 - **Email Reminders & Delivery Audit:** Configure reminder lead times and inspect email delivery attempts and status history.
-- **Authentication & Session Lifecycle:** Registration, login, access JWT refresh via HTTP-only cookies, and email-based password reset flows.
+- **Authentication, Profile & Session Lifecycle:** Registration, login, access JWT refresh via HTTP-only cookies, in-app display name editing, authenticated password change (revoking other device sessions), and email-based password reset flows.
 - **Light / Dark Theme & Bilingual UI (EN / VI):** Persistent Light/Dark theme switcher plus English and Vietnamese localization via `vue-i18n`.
 
 ## Tech Stack

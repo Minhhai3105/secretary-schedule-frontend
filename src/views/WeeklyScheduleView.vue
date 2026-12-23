@@ -1,8 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AuthError, refreshSession, type LoginResult } from '../services/auth'
-import { cancelSchedule, getSchedule, listSchedules, ScheduleCancelError, ScheduleLoadError, type Schedule } from '../services/schedules'
+import { AuthError, refreshSession, type AuthUser, type LoginResult } from '../services/auth'
+import {
+  cancelSchedule,
+  exportScheduleIcs,
+  exportWeekIcs,
+  getSchedule,
+  listSchedules,
+  ScheduleCancelError,
+  ScheduleLoadError,
+  triggerBlobDownload,
+  type Schedule,
+} from '../services/schedules'
 import ScheduleDetailView from '../components/ScheduleDetailView.vue'
 import CreateScheduleView from '../components/CreateScheduleView.vue'
 import EditScheduleView from '../components/EditScheduleView.vue'
@@ -11,6 +21,7 @@ import ReminderSettingsView from '../components/ReminderSettingsView.vue'
 import EmailAuditView from '../components/EmailAuditView.vue'
 import ChatView from '../components/ChatView.vue'
 import LogoutConfirmModal from '../components/LogoutConfirmModal.vue'
+import AccountModal from '../components/AccountModal.vue'
 import { mondayOf, shiftDate, todayInVietnam, vietnamDate, vietnamTime, weekDates } from '../utils/week'
 import { isSelf, relatedPeopleOptions } from '../utils/relatedPerson'
 import { formatCalendarDate, formatVietnamDate } from '../utils/date'
@@ -44,7 +55,12 @@ const detailLoading = ref(false)
 const detailErrorKey = ref('')
 const cancellingSchedule = ref(false)
 const cancelErrorKey = ref('')
+const exportingIcs = ref(false)
+const exportErrorKey = ref('')
+const exportingWeekIcs = ref(false)
+const weekExportErrorKey = ref('')
 const confirmingLogout = ref(false)
+const accountOpen = ref(false)
 let detailRequest = 0
 let handlingPopState = false
 let restoreEditAfterLoad = false
@@ -332,6 +348,84 @@ function onChatScheduleChanged() {
   }
 }
 
+function onProfileUpdated(user: AuthUser) {
+  emit('sessionUpdated', { ...props.session, user })
+}
+
+async function handleExportScheduleIcs() {
+  const schedule = selectedSchedule.value
+  if (!schedule || exportingIcs.value) return
+  exportingIcs.value = true
+  exportErrorKey.value = ''
+  try {
+    let result: { blob: Blob; filename: string }
+    try {
+      result = await exportScheduleIcs(props.session.access_token, schedule.id)
+    } catch (cause) {
+      if (!(cause instanceof ScheduleLoadError) || cause.code !== 'unauthorized') throw cause
+      const renewed = await refreshSession()
+      if (!renewed) {
+        emit('sessionExpired')
+        return
+      }
+      emit('sessionUpdated', renewed)
+      result = await exportScheduleIcs(renewed.access_token, schedule.id)
+    }
+    triggerBlobDownload(result.blob, result.filename)
+  } catch (cause) {
+    if (cause instanceof ScheduleLoadError && cause.code === 'unauthorized') {
+      emit('sessionExpired')
+    } else if (
+      (cause instanceof ScheduleLoadError && cause.code === 'network')
+      || (cause instanceof AuthError && cause.code === 'restoreNetwork')
+    ) {
+      exportErrorKey.value = 'errors.network'
+    } else {
+      exportErrorKey.value = 'detail.exportError'
+    }
+  } finally {
+    exportingIcs.value = false
+  }
+}
+
+async function handleExportWeekIcs() {
+  if (exportingWeekIcs.value || loading.value) return
+  exportingWeekIcs.value = true
+  weekExportErrorKey.value = ''
+  try {
+    const from = weekStart.value
+    const to = days.value[6]
+    const apiPerson = selectedPerson.value
+    let result: { blob: Blob; filename: string }
+    try {
+      result = await exportWeekIcs(props.session.access_token, from, to, apiPerson)
+    } catch (cause) {
+      if (!(cause instanceof ScheduleLoadError) || cause.code !== 'unauthorized') throw cause
+      const renewed = await refreshSession()
+      if (!renewed) {
+        emit('sessionExpired')
+        return
+      }
+      emit('sessionUpdated', renewed)
+      result = await exportWeekIcs(renewed.access_token, from, to, apiPerson)
+    }
+    triggerBlobDownload(result.blob, result.filename)
+  } catch (cause) {
+    if (cause instanceof ScheduleLoadError && cause.code === 'unauthorized') {
+      emit('sessionExpired')
+    } else if (
+      (cause instanceof ScheduleLoadError && cause.code === 'network')
+      || (cause instanceof AuthError && cause.code === 'restoreNetwork')
+    ) {
+      weekExportErrorKey.value = 'errors.network'
+    } else {
+      weekExportErrorKey.value = 'week.exportError'
+    }
+  } finally {
+    exportingWeekIcs.value = false
+  }
+}
+
 function selectSection(section: Section) {
   if (activeSection.value === section && !selectedScheduleId.value && !creatingSchedule.value && !editingSchedule.value) return
   if (section === 'reminders') remindersVisited.value = true
@@ -352,6 +446,7 @@ function closeDetail() {
   detailLoading.value = false
   detailErrorKey.value = ''
   cancelErrorKey.value = ''
+  exportErrorKey.value = ''
   syncHistory()
 }
 
@@ -445,10 +540,12 @@ onUnmounted(() => {
       </nav>
       <div class="week-sidebar-bottom">
         <p class="week-privacy">{{ t('week.privacy') }}</p>
-        <div class="week-profile">
-          <div class="week-avatar" aria-hidden="true">{{ props.session.user.name.trim().charAt(0).toUpperCase() }}</div>
-          <div class="week-user"><strong>{{ props.session.user.name }}</strong><small>{{ props.session.user.email }}</small></div>
-        </div>
+        <button class="week-profile week-profile-button" type="button"
+          :aria-label="t('account.openLabel')" :title="t('account.openLabel')"
+          @click="accountOpen = true">
+          <span class="week-avatar" aria-hidden="true">{{ props.session.user.name.trim().charAt(0).toUpperCase() }}</span>
+          <span class="week-user"><strong>{{ props.session.user.name }}</strong><small>{{ props.session.user.email }}</small></span>
+        </button>
         <button class="week-logout-button btn btn-outline-secondary btn-sm w-100" type="button"
           :aria-label="t(props.loggingOut ? 'session.loggingOut' : 'session.logout')"
           :title="sidebarCollapsed ? t(props.loggingOut ? 'session.loggingOut' : 'session.logout') : undefined"
@@ -482,8 +579,10 @@ onUnmounted(() => {
           @session-updated="emit('sessionUpdated', $event)" @session-expired="emit('sessionExpired')" />
         <ScheduleDetailView v-else-if="selectedScheduleId" :schedule="selectedSchedule" :loading="detailLoading"
           :error-key="detailErrorKey" :cancelling="cancellingSchedule" :cancel-error-key="cancelErrorKey"
+          :exporting="exportingIcs" :export-error-key="exportErrorKey"
           :back-key="activeSection === 'history' ? 'history.back' : activeSection === 'emails' ? 'emailAudit.back' : 'detail.back'"
-          @back="closeDetail" @retry="loadDetail" @edit="openEdit" @cancel-confirmed="confirmCancel" />
+          @back="closeDetail" @retry="loadDetail" @edit="openEdit" @cancel-confirmed="confirmCancel"
+          @export-ics="handleExportScheduleIcs" />
         <HistoryView v-if="activeSection === 'history'" v-show="!selectedScheduleId" :session="props.session"
           @open-detail="openDetail" @session-updated="emit('sessionUpdated', $event)"
           @session-expired="emit('sessionExpired')" />
@@ -495,8 +594,15 @@ onUnmounted(() => {
         <template v-if="activeSection === 'week' && !creatingSchedule && !selectedScheduleId">
           <div class="week-heading">
             <div><h1>{{ t('week.title') }}</h1><p>{{ t('week.subtitle') }}</p></div>
-            <button class="btn btn-primary" type="button" :disabled="loading" @click="openCreateForDate()">{{ t('create.open') }}</button>
+            <div class="d-flex gap-2 flex-wrap">
+              <button v-if="schedules.length > 0" class="btn btn-outline-secondary" type="button"
+                :disabled="loading || exportingWeekIcs" @click="handleExportWeekIcs">
+                {{ t(exportingWeekIcs ? 'week.exportingIcs' : 'week.exportIcs') }}
+              </button>
+              <button class="btn btn-primary" type="button" :disabled="loading" @click="openCreateForDate()">{{ t('create.open') }}</button>
+            </div>
           </div>
+          <p v-if="weekExportErrorKey" class="alert alert-warning py-2" role="alert">{{ t(weekExportErrorKey) }}</p>
 
           <div class="week-controls">
             <div class="week-navigation">
@@ -561,6 +667,10 @@ onUnmounted(() => {
       @open-schedule="openDetail" @edit-create="openCreateFromChat" @edit-update="openEditFromChat"
       @session-updated="emit('sessionUpdated', $event)" @session-expired="emit('sessionExpired')"
       @schedule-changed="onChatScheduleChanged" />
+
+    <AccountModal :open="accountOpen" :session="props.session"
+      @close="accountOpen = false" @profile-updated="onProfileUpdated"
+      @session-updated="emit('sessionUpdated', $event)" @session-expired="emit('sessionExpired')" />
 
     <LogoutConfirmModal :open="confirmingLogout" :logging-out="props.loggingOut"
       @close="confirmingLogout = false"

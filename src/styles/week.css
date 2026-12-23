@@ -17,14 +17,19 @@
 .week-logout-icon { width: 17px; height: 17px; flex: 0 0 17px; }
 .week-shell-collapsed .week-sidebar { flex-basis: 72px; }
 .week-shell-collapsed .week-sidebar-header { justify-content: center; padding: 16px 8px 28px; }
-.week-shell-collapsed .week-brand, .week-shell-collapsed .week-privacy, .week-shell-collapsed .week-profile, .week-shell-collapsed .week-nav-label, .week-shell-collapsed .week-logout-label { display: none; }
+.week-shell-collapsed .week-brand, .week-shell-collapsed .week-privacy, .week-shell-collapsed .week-user, .week-shell-collapsed .week-nav-label, .week-shell-collapsed .week-logout-label { display: none; }
+.week-shell-collapsed .week-profile { justify-content: center; margin: 12px 0; padding: 8px 0; border-top: 0; }
 .week-shell-collapsed .week-sidebar nav { padding: 0 8px; }
 .week-shell-collapsed .week-nav-item { justify-content: center; padding: 13px 0; }
 .week-shell-collapsed .week-sidebar-bottom { padding: 12px 8px 18px; }
 .week-shell-collapsed .week-logout-button { height: 40px; padding: 0; }
 .week-sidebar-bottom { margin-top: auto; padding: 20px 16px; }
 .week-privacy { color: var(--text-muted); font-size: 12px; line-height: 1.5; }
-.week-profile { display: flex; align-items: center; gap: 10px; margin: 20px -16px 14px; padding: 18px 16px 0; border-top: 1px solid var(--border-color); }
+.week-profile { display: flex; align-items: center; gap: 10px; margin: 20px -16px 14px; padding: 14px 16px; border-top: 1px solid var(--border-color); }
+.week-profile-button { width: calc(100% + 32px); border-right: 0; border-bottom: 0; border-left: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background-color .15s ease; }
+.week-profile-button:hover { background: var(--bg-hover); }
+.week-profile-button:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: -2px; }
+.week-shell-collapsed .week-profile-button { width: 100%; border-radius: 6px; }
 .week-avatar { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 50%; background: var(--brand-soft); color: var(--brand-primary); font-weight: 700; }
 .week-user { min-width: 0; }
 .week-user strong, .week-user small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
